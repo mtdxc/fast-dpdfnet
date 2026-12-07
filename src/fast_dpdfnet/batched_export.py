@@ -49,15 +49,35 @@ def export_batched_baseline(
             "Use optimize_t1_onnx() for drop-in optimization of DPRNN models (dpdfnet2/4/8)."
         )
 
+    conv_nodes = {node.name: node for node in orig.graph.node if node.op_type == "Conv"}
+    for old_id, node_name in [
+        (1436, "/model/enc/erb_conv0/erb_conv0.1/Conv"),
+        (1439, "/model/enc/erb_conv1/erb_conv1.1/Conv"),
+        (1442, "/model/enc/erb_conv2/erb_conv2.1/Conv"),
+        (1445, "/model/enc/erb_conv3/erb_conv3.1/Conv"),
+        (1448, "/model/enc/df_conv0/df_conv0.2/Conv"),
+        (1451, "/model/enc/df_conv1/df_conv1.1/Conv"),
+        (1454, "/model/erb_dec/conv3p/conv3p.0/Conv"),
+        (1457, "/model/erb_dec/convt3/convt3.1/Conv"),
+        (1460, "/model/erb_dec/conv2p/conv2p.0/Conv"),
+        (1463, "/model/erb_dec/convt2/convt2.1/Conv"),
+        (1466, "/model/erb_dec/conv1p/conv1p.0/Conv"),
+        (1469, "/model/erb_dec/convt1/convt1.1/Conv"),
+        (1472, "/model/erb_dec/conv0p/conv0p.0/Conv"),
+        (1475, "/model/erb_dec/conv0_out/conv0_out.0/Conv"),
+        (1478, "/model/df_dec/df_convp/df_convp.2/Conv"),
+    ]:
+        if f"onnx::Conv_{old_id}" not in inits:
+            node = conv_nodes[node_name]
+            inits[f"onnx::Conv_{old_id}"] = inits[node.input[1]]
+            inits[f"onnx::Conv_{old_id + 1}"] = inits[node.input[2]]
+
     class GroupedLinearBMM(nn.Module):
-        def __init__(self, ws, bs):
+        def __init__(self, weight, bias):
             super().__init__()
-            self.G = len(ws)
-            self.Cout, self.Cin = ws[0].shape
-            w = np.stack([x.T for x in ws], axis=0).astype(np.float32)
-            b = np.concatenate(bs, axis=0).astype(np.float32)
-            self.register_buffer("weight", torch.from_numpy(w))
-            self.register_buffer("bias", torch.from_numpy(b))
+            self.G, self.Cin, self.Cout = weight.shape
+            self.register_buffer("weight", torch.from_numpy(weight))
+            self.register_buffer("bias", torch.from_numpy(bias))
 
         def forward(self, x):
             N = x.shape[0]
@@ -114,10 +134,12 @@ def export_batched_baseline(
             self.df_conv1_dw, self.df_conv1_pw = self._dw_pw("model.enc.df_conv1.0.weight", "onnx::Conv_1451", "onnx::Conv_1452", (1, 2))
 
             def gl(prefix, G):
-                return GroupedLinearBMM(
-                    [inits[f"{prefix}.{g}.weight"] for g in range(G)],
-                    [inits[f"{prefix}.{g}.bias"] for g in range(G)],
-                )
+                packed = prefix.removesuffix(".layers")
+                if f"{packed}.weight" in inits:
+                    return GroupedLinearBMM(inits[f"{packed}.weight"], inits[f"{packed}.bias"])
+                weight = np.stack([inits[f"{prefix}.{g}.weight"].T for g in range(G)])
+                bias = np.concatenate([inits[f"{prefix}.{g}.bias"] for g in range(G)])
+                return GroupedLinearBMM(weight, bias)
 
             self.df_fc_emb = gl("model.enc.df_fc_emb.0.layers", 32)
             self.enc_lin_in = gl("model.enc.emb_gru.linear_in.0.layers", 16)

@@ -66,6 +66,12 @@ def test_seq_bt_chunk_invariance_and_multistream_isolation(baseline_onnx_path: P
     out_t4 = run_single(tracks[0], chunk_t=4)
     out_t10 = run_single(tracks[0], chunk_t=10)
 
+    from fast_dpdfnet.cli import _run_reference_t1_16k
+
+    _, upstream = _run_reference_t1_16k(baseline_onnx_path, tracks[0])
+    assert np.max(np.abs(out_t10 - upstream)) < 5e-5
+    assert _snr_db(out_t10, upstream) > 105.0
+
     assert np.max(np.abs(out_t4 - out_t1)) < 1e-5
     assert np.max(np.abs(out_t10 - out_t1)) < 1e-5
     assert _snr_db(out_t4, out_t1) > 105.0

@@ -47,7 +47,8 @@ def resolve_upstream_onnx(model_or_path: str | Path, cache_dir: str | Path | Non
     if dest.is_file() and dest.stat().st_size > 100_000:
         return dest
 
-    url = f"{HF_BASE_URL}/{filename}"
+    upstream_filename = "baseline.onnx" if filename == "dpdfnet_baseline.onnx" else filename
+    url = f"{HF_BASE_URL}/{upstream_filename}"
     tmp_dest = dest.with_suffix(".onnx.part")
     req = urllib.request.Request(url, headers={"User-Agent": "fast-dpdfnet/0.1"})
     with urllib.request.urlopen(req, timeout=120) as resp, open(tmp_dest, "wb") as out:
